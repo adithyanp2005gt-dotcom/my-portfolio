@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, Edit2, Check, X, Save, Trash2, CheckCircle2 } from 'lucide-react';
+import { Plus, Edit2, Check, X, Save, Trash2, CheckCircle2, AlertCircle } from 'lucide-react';
 import { skillCategories as initialSkills } from '../../../portfolio/src/data/skills';
 import { SkillCategory } from '../../../portfolio/src/types/portfolio';
 import { Container, Section, Grid, Stack } from '../components/layout/LayoutPrimitives';
 import { Button } from '../../../portfolio/src/components/ui/Button';
 import { fadeUp, staggerContainer } from '../constants/animations';
+import { apiFetch } from '../lib/api';
 
 export const SkillsCMS: React.FC = () => {
   const [categories, setCategories] = useState<SkillCategory[]>(() => {
@@ -36,38 +37,43 @@ export const SkillsCMS: React.FC = () => {
   // Track which category has an active inline skill input
   const [addingSkillToCatIndex, setAddingSkillToCatIndex] = useState<number | null>(null);
   const [newSkillName, setNewSkillName] = useState('');
-  const [notification, setNotification] = useState<string | null>(null);
+  const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
-    fetch('/api/v1/skills')
-      .then((res) => res.json())
+    apiFetch<{ success: boolean; data: SkillCategory[] }>('/api/v1/skills')
       .then((res) => {
-        if (res.success && res.data && res.data.length > 0) {
+        if (res.success && Array.isArray(res.data)) {
           setCategories(res.data);
+          localStorage.setItem('adithyan_cms_skills', JSON.stringify(res.data));
         }
       })
-      .catch((err) => console.warn('Could not fetch skills from API:', err));
+      .catch((err) => {
+        console.warn('Could not fetch skills from API:', err);
+        showNotification(`Could not load skills from server: ${err.message}`, 'error');
+      });
   }, []);
 
-  useEffect(() => {
-    localStorage.setItem('adithyan_cms_skills', JSON.stringify(categories));
-  }, [categories]);
-
-  const syncSkillsToBackend = async (updated: SkillCategory[]) => {
+  const syncSkillsToBackend = async (updated: SkillCategory[], successMsg: string): Promise<boolean> => {
     try {
-      await fetch('/api/v1/skills', {
+      const res = await apiFetch<{ success: boolean; data: SkillCategory[] }>('/api/v1/skills', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updated)
       });
-    } catch (e) {
-      console.error('Failed to sync skills to backend:', e);
+      const persisted = Array.isArray(res.data) ? res.data : updated;
+      setCategories(persisted);
+      localStorage.setItem('adithyan_cms_skills', JSON.stringify(persisted));
+      showNotification(successMsg, 'success');
+      return true;
+    } catch (err: any) {
+      console.error('Failed to sync skills to backend:', err);
+      showNotification(`Save failed: ${err?.message || 'Unable to reach backend'}`, 'error');
+      return false;
     }
   };
 
-  const showNotification = (msg: string) => {
-    setNotification(msg);
-    setTimeout(() => setNotification(null), 3000);
+  const showNotification = (msg: string, type: 'success' | 'error' = 'success') => {
+    setNotification({ type, message: msg });
+    setTimeout(() => setNotification(null), 4000);
   };
 
   const handleOpenAddCategory = () => {
@@ -91,15 +97,15 @@ export const SkillsCMS: React.FC = () => {
     setIsCategoryModalOpen(true);
   };
 
-  const handleDeleteCategory = (index: number) => {
+  const handleDeleteCategory = async (index: number) => {
     const nextCategories = categories.filter((_, i) => i !== index);
-    setCategories(nextCategories);
-    syncSkillsToBackend(nextCategories);
-    setIsCategoryModalOpen(false);
-    showNotification('Skill category removed.');
+    const ok = await syncSkillsToBackend(nextCategories, 'Skill category removed.');
+    if (ok) {
+      setIsCategoryModalOpen(false);
+    }
   };
 
-  const handleSaveCategory = (e: React.FormEvent) => {
+  const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!categoryForm.name.trim()) return;
 
@@ -109,6 +115,7 @@ export const SkillsCMS: React.FC = () => {
       .filter(Boolean);
 
     let nextCategories: SkillCategory[];
+    let msg: string;
     if (editingCategoryIndex !== null) {
       nextCategories = categories.map((cat, i) =>
         i === editingCategoryIndex
@@ -120,9 +127,7 @@ export const SkillsCMS: React.FC = () => {
             }
           : cat
       );
-      setCategories(nextCategories);
-      syncSkillsToBackend(nextCategories);
-      showNotification('Category updated.');
+      msg = 'Category updated.';
     } else {
       const newCat: SkillCategory = {
         name: categoryForm.name.trim(),
@@ -130,15 +135,16 @@ export const SkillsCMS: React.FC = () => {
         skills: parsedSkills
       };
       nextCategories = [...categories, newCat];
-      setCategories(nextCategories);
-      syncSkillsToBackend(nextCategories);
-      showNotification('New skill category added.');
+      msg = 'New skill category added.';
     }
 
-    setIsCategoryModalOpen(false);
+    const ok = await syncSkillsToBackend(nextCategories, msg);
+    if (ok) {
+      setIsCategoryModalOpen(false);
+    }
   };
 
-  const handleAddInlineSkill = (catIndex: number) => {
+  const handleAddInlineSkill = async (catIndex: number) => {
     if (!newSkillName.trim()) {
       setAddingSkillToCatIndex(null);
       return;
@@ -151,14 +157,14 @@ export const SkillsCMS: React.FC = () => {
           }
         : cat
     );
-    setCategories(nextCategories);
-    syncSkillsToBackend(nextCategories);
-    setNewSkillName('');
-    setAddingSkillToCatIndex(null);
-    showNotification('Skill added to category.');
+    const ok = await syncSkillsToBackend(nextCategories, 'Skill added to category.');
+    if (ok) {
+      setNewSkillName('');
+      setAddingSkillToCatIndex(null);
+    }
   };
 
-  const handleRemoveSkill = (catIndex: number, skillName: string) => {
+  const handleRemoveSkill = async (catIndex: number, skillName: string) => {
     const nextCategories = categories.map((cat, i) =>
       i === catIndex
         ? {
@@ -167,9 +173,7 @@ export const SkillsCMS: React.FC = () => {
           }
         : cat
     );
-    setCategories(nextCategories);
-    syncSkillsToBackend(nextCategories);
-    showNotification(`Removed "${skillName}".`);
+    await syncSkillsToBackend(nextCategories, `Removed "${skillName}".`);
   };
 
   return (
@@ -203,10 +207,18 @@ export const SkillsCMS: React.FC = () => {
             <motion.div
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
-              className="p-3 bg-surface border border-accent/40 text-primary text-xs rounded-[12px] flex items-center gap-2"
+              className={`p-3 bg-surface border text-xs rounded-[12px] flex items-center gap-2 ${
+                notification.type === 'error'
+                  ? 'border-red-500/40 text-red-400'
+                  : 'border-accent/40 text-primary'
+              }`}
             >
-              <CheckCircle2 size={14} className="text-accent" />
-              <span>{notification}</span>
+              {notification.type === 'error' ? (
+                <AlertCircle size={14} className="text-red-400 shrink-0" />
+              ) : (
+                <CheckCircle2 size={14} className="text-accent shrink-0" />
+              )}
+              <span>{notification.message}</span>
             </motion.div>
           )}
 

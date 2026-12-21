@@ -1,40 +1,51 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Save, Globe, Shield, RefreshCw, CheckCircle2 } from 'lucide-react';
+import { Save, Globe, Shield, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
 import { Container, Section, Grid, Stack } from '../components/layout/LayoutPrimitives';
 import { Button } from '../../../portfolio/src/components/ui/Button';
 import { fadeUp, staggerContainer } from '../constants/animations';
+import { apiFetch } from '../lib/api';
 
 export const SettingsCMS: React.FC = () => {
   const [siteTitle, setSiteTitle] = useState('ADITHYAN P | AI & ML Engineer');
   const [description, setDescription] = useState('Portfolio of ADITHYAN P, AI & ML Engineer.');
   const [heroText, setHeroText] = useState('I build intelligent AI and machine learning systems combining deep learning, computer vision, and reliable engineering.');
-  const [notification, setNotification] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const showNotification = (type: 'success' | 'error', message: string) => {
+    setNotification({ type, message });
+    setTimeout(() => setNotification(null), 4000);
+  };
 
   useEffect(() => {
-    fetch('/api/v1/settings')
-      .then((res) => res.json())
+    apiFetch<{ success: boolean; data: Record<string, string> }>('/api/v1/settings')
       .then((res) => {
         if (res.success && res.data) {
-          if (res.data.siteTitle) setSiteTitle(res.data.siteTitle);
-          if (res.data.description) setDescription(res.data.description);
-          if (res.data.heroText) setHeroText(res.data.heroText);
+          if (res.data.siteTitle !== undefined) setSiteTitle(res.data.siteTitle);
+          if (res.data.description !== undefined) setDescription(res.data.description);
+          if (res.data.heroText !== undefined) setHeroText(res.data.heroText);
         }
       })
-      .catch((err) => console.warn('Could not fetch settings:', err));
+      .catch((err) => {
+        console.warn('Could not fetch settings:', err);
+        showNotification('error', `Could not load settings from server: ${err.message}`);
+      });
   }, []);
 
   const handleSaveSettings = async () => {
+    setSaving(true);
     try {
-      await fetch('/api/v1/settings', {
+      await apiFetch('/api/v1/settings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ siteTitle, description, heroText })
       });
-      setNotification('Settings saved successfully.');
-      setTimeout(() => setNotification(null), 3000);
-    } catch (e) {
-      console.error('Failed to save settings:', e);
+      showNotification('success', 'Settings saved successfully.');
+    } catch (err: any) {
+      console.error('Failed to save settings:', err);
+      showNotification('error', `Save failed: ${err?.message || 'Unable to reach backend'}`);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -124,17 +135,21 @@ export const SettingsCMS: React.FC = () => {
 
                 {/* Notification */}
                 {notification && (
-                  <div className="flex items-center gap-2 p-3 rounded-[12px] bg-accent/10 border border-accent/20 text-accent text-xs">
-                    <CheckCircle2 size={16} />
-                    <span>{notification}</span>
+                  <div className={`flex items-center gap-2 p-3 rounded-[12px] border text-xs ${
+                    notification.type === 'error'
+                      ? 'bg-red-950/20 border-red-500/30 text-red-400'
+                      : 'bg-accent/10 border-accent/20 text-accent'
+                  }`}>
+                    {notification.type === 'error' ? <AlertCircle size={16} /> : <CheckCircle2 size={16} />}
+                    <span>{notification.message}</span>
                   </div>
                 )}
 
                 {/* Submit button */}
                 <div className="pt-2 border-t border-neutral-border/30">
-                  <Button type="button" variant="primary" onClick={handleSaveSettings}>
+                  <Button type="button" variant="primary" disabled={saving} onClick={handleSaveSettings}>
                     <span className="flex items-center gap-2">
-                      <Save size={14} /> Save Variables
+                      <Save size={14} /> {saving ? 'Saving...' : 'Save Variables'}
                     </span>
                   </Button>
                 </div>

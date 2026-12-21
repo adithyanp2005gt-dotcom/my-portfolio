@@ -10,8 +10,13 @@ from sqlalchemy.orm import sessionmaker
 from sqlmodel import Session
 from app.config.settings import settings
 
+# Normalize legacy postgres:// URLs for SQLAlchemy 2.x compatibility
+database_url = settings.DATABASE_URL
+if database_url.startswith("postgres://"):
+    database_url = database_url.replace("postgres://", "postgresql://", 1)
+
 # Determine database engine specifics (e.g. SQLite thread sharing rules)
-is_sqlite = settings.DATABASE_URL.startswith("sqlite")
+is_sqlite = database_url.startswith("sqlite")
 
 # Connection arguments required for local SQLite database file locks
 connect_args = {"check_same_thread": False} if is_sqlite else {}
@@ -24,11 +29,12 @@ if not is_sqlite:
         "max_overflow": settings.DB_MAX_OVERFLOW,
         "pool_timeout": settings.DB_POOL_TIMEOUT,
         "pool_recycle": settings.DB_POOL_RECYCLE,
+        "pool_pre_ping": True,
     }
 
 # Create SQLModel engine instance
 engine = create_engine(
-    settings.DATABASE_URL,
+    database_url,
     echo=settings.DB_ECHO,
     connect_args=connect_args,
     **engine_kwargs

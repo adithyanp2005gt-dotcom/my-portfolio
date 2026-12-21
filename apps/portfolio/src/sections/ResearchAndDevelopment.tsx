@@ -12,7 +12,7 @@ export const ResearchAndDevelopment: React.FC = () => {
     fetch('/api/v1/research')
       .then((res) => res.json())
       .then((res) => {
-        if (res.success && res.data && res.data.length > 0) {
+        if (res.success && Array.isArray(res.data)) {
           setRdList(res.data);
         }
       })

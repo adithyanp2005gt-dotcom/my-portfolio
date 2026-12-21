@@ -18,6 +18,7 @@ from app.core.middleware import register_middlewares
 from app.core.exceptions import register_exception_handlers
 from app.api.v1.router import api_router
 from app.startup.seed import seed_initial_admin
+from app.domains.cms_sync.router import seed_cms_documents
 
 
 @asynccontextmanager
@@ -35,10 +36,11 @@ async def lifespan(app: FastAPI):
     import app.db
     SQLModel.metadata.create_all(engine)
 
-    # 3. Seed default admin account if table is empty
+    # 3. Seed default admin account and initial CMS documents if missing
     db_session = SessionLocal()
     try:
         seed_initial_admin(db_session)
+        seed_cms_documents(db_session)
     finally:
         db_session.close()
 

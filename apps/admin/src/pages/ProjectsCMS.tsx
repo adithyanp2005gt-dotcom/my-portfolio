@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, Edit3, Trash2, Save, X, Sparkles, MoveUp, MoveDown } from 'lucide-react';
+import { Plus, Edit3, Trash2, Save, X, MoveUp, MoveDown, CheckCircle2, AlertCircle } from 'lucide-react';
 import { projects as initialProjects } from '../../../portfolio/src/data/projects';
 import { Project } from '../../../portfolio/src/types/portfolio';
 import { Container, Section, Grid, Stack } from '../components/layout/LayoutPrimitives';
 import { Button } from '../../../portfolio/src/components/ui/Button';
 import { fadeUp, staggerContainer } from '../constants/animations';
+import { apiFetch } from '../lib/api';
 
 // Tiptap imports
 import { useEditor, EditorContent } from '@tiptap/react';
@@ -24,6 +25,12 @@ const TiptapEditor: React.FC<TiptapProps> = ({ content, onChange }) => {
       onChange(editor.getHTML());
     }
   });
+
+  useEffect(() => {
+    if (editor && content !== editor.getHTML()) {
+      editor.commands.setContent(content || '', false);
+    }
+  }, [content, editor]);
 
   if (!editor) return null;
 
@@ -97,6 +104,39 @@ const TiptapEditor: React.FC<TiptapProps> = ({ content, onChange }) => {
   );
 };
 
+const DEFAULT_PLACEHOLDER_IMAGE =
+  'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450"%3E%3Crect width="800" height="450" fill="%23141414"/%3E%3Ccircle cx="400" cy="225" r="80" stroke="%234F8CFF" stroke-width="2" fill="none" opacity="0.3"/%3E%3Ctext x="400" y="235" fill="%23F5F5F5" font-family="sans-serif" font-size="16" text-anchor="middle" letter-spacing="4"%3ETEMPLATE%3C/text%3E%3C/svg%3E';
+
+const createEmptyProject = (): Partial<Project> => ({
+  title: '',
+  tagline: '',
+  description: '',
+  problem: '',
+  goals: [],
+  hardware: [],
+  software: [],
+  keyTakeaways: [],
+  architecture: { description: '' },
+  overview: '',
+  research: '',
+  process: '',
+  challenges: '',
+  solutions: '',
+  results: '',
+  lessonsLearned: '',
+  futureWork: '',
+  githubUrl: '',
+  demoUrl: '',
+  imageUrl: DEFAULT_PLACEHOLDER_IMAGE
+});
+
+const slugify = (title: string) =>
+  title
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .trim()
+    .replace(/[\s-]+/g, '-') || `project-${Date.now()}`;
+
 export const ProjectsCMS: React.FC = () => {
   const [projectsList, setProjectsList] = useState<Project[]>(() => {
     const saved = localStorage.getItem('adithyan_cms_projects');
@@ -112,126 +152,130 @@ export const ProjectsCMS: React.FC = () => {
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [activeTab, setActiveTab] = useState<'details' | 'narrative'>('details');
+  const [saving, setSaving] = useState(false);
+  const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [formState, setFormState] = useState<Partial<Project>>(createEmptyProject());
+
+  const showNotification = (type: 'success' | 'error', message: string) => {
+    setNotification({ type, message });
+    setTimeout(() => setNotification(null), 4000);
+  };
 
   useEffect(() => {
-    fetch('/api/v1/projects')
-      .then((res) => res.json())
+    apiFetch<{ success: boolean; data: Project[] }>('/api/v1/projects')
       .then((res) => {
-        if (res.success && res.data && res.data.length > 0) {
+        if (res.success && Array.isArray(res.data)) {
           setProjectsList(res.data);
+          localStorage.setItem('adithyan_cms_projects', JSON.stringify(res.data));
         }
       })
-      .catch((err) => console.warn('Could not fetch projects from API:', err));
+      .catch((err) => {
+        console.warn('Could not fetch projects from API:', err);
+        showNotification('error', `Could not load projects from server: ${err.message}`);
+      });
   }, []);
 
-  useEffect(() => {
-    localStorage.setItem('adithyan_cms_projects', JSON.stringify(projectsList));
-  }, [projectsList]);
-
-  const syncProjectsToBackend = async (updated: Project[]) => {
+  const syncProjectsToBackend = async (updated: Project[], successMsg: string): Promise<boolean> => {
+    setSaving(true);
     try {
-      await fetch('/api/v1/projects/sync', {
+      const res = await apiFetch<{ success: boolean; data: Project[] }>('/api/v1/projects/sync', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updated)
       });
-    } catch (e) {
-      console.error('Failed to sync projects to backend:', e);
+      const persisted = Array.isArray(res.data) ? res.data : updated;
+      setProjectsList(persisted);
+      localStorage.setItem('adithyan_cms_projects', JSON.stringify(persisted));
+      showNotification('success', successMsg);
+      return true;
+    } catch (err: any) {
+      console.error('Failed to sync projects to backend:', err);
+      showNotification('error', `Save failed: ${err?.message || 'Unable to reach backend'}`);
+      return false;
+    } finally {
+      setSaving(false);
     }
   };
 
-  // Temporary local state for project form fields
-  const [formState, setFormState] = useState<Partial<Project>>({
-    title: '',
-    tagline: '',
-    description: '',
-    problem: '',
-    goals: [],
-    hardware: [],
-    software: [],
-    keyTakeaways: [],
-    overview: '',
-    research: '',
-    challenges: '',
-    solutions: '',
-    results: '',
-    lessonsLearned: '',
-    futureWork: '',
-    githubUrl: '',
-    demoUrl: '',
-    imageUrl: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450"%3E%3Crect width="800" height="450" fill="%23141414"/%3E%3Ccircle cx="400" cy="225" r="80" stroke="%234F8CFF" stroke-width="2" fill="none" opacity="0.3"/%3E%3Ctext x="400" y="235" fill="%23F5F5F5" font-family="sans-serif" font-size="16" text-anchor="middle" letter-spacing="4"%3ETEMPLATE%3C/text%3E%3C/svg%3E'
-  });
-
   const handleEditClick = (project: Project) => {
     setEditingProject(project);
-    setFormState(project);
+    setFormState({
+      ...createEmptyProject(),
+      ...project,
+      architecture: project.architecture || { description: '' },
+      goals: project.goals || [],
+      hardware: project.hardware || [],
+      software: project.software || [],
+      keyTakeaways: project.keyTakeaways || []
+    });
     setIsCreating(false);
     setActiveTab('details');
   };
 
   const handleCreateClick = () => {
     setEditingProject(null);
-    setFormState({
-      title: '',
-      tagline: '',
-      description: '',
-      problem: '',
-      goals: [],
-      hardware: [],
-      software: [],
-      keyTakeaways: [],
-      overview: '',
-      research: '',
-      challenges: '',
-      solutions: '',
-      results: '',
-      lessonsLearned: '',
-      futureWork: '',
-      githubUrl: '',
-      demoUrl: '',
-      imageUrl: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450"%3E%3Crect width="800" height="450" fill="%23141414"/%3E%3Ccircle cx="400" cy="225" r="80" stroke="%234F8CFF" stroke-width="2" fill="none" opacity="0.3"/%3E%3Ctext x="400" y="235" fill="%23F5F5F5" font-family="sans-serif" font-size="16" text-anchor="middle" letter-spacing="4"%3ETEMPLATE%3C/text%3E%3C/svg%3E'
-    });
+    setFormState(createEmptyProject());
     setIsCreating(true);
     setActiveTab('details');
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanedHardware = (formState.hardware || []).map((x) => x.trim()).filter(Boolean);
+    const cleanedSoftware = (formState.software || []).map((x) => x.trim()).filter(Boolean);
+    const derivedTags = [...cleanedHardware, ...cleanedSoftware].slice(0, 5);
+
     let nextList = [...projectsList];
     if (isCreating) {
+      const id = slugify(formState.title || 'project');
       const newProj: Project = {
+        ...createEmptyProject(),
         ...formState,
-        id: (formState.title || 'project').toLowerCase().replace(/\s+/g, '-'),
-        slug: (formState.title || 'project').toLowerCase().replace(/\s+/g, '-'),
-        tags: [...(formState.hardware || []), ...(formState.software || [])].slice(0, 5)
+        id,
+        slug: id,
+        hardware: cleanedHardware,
+        software: cleanedSoftware,
+        tags: derivedTags.length > 0 ? derivedTags : (formState.tags || []),
+        architecture: formState.architecture || { description: '' }
       } as Project;
       nextList = [newProj, ...nextList];
-      setProjectsList(nextList);
-      syncProjectsToBackend(nextList);
     } else if (editingProject) {
-      nextList = nextList.map((p) => (p.id === editingProject.id ? ({ ...p, ...formState } as Project) : p));
-      setProjectsList(nextList);
-      syncProjectsToBackend(nextList);
+      nextList = nextList.map((p) =>
+        p.id === editingProject.id
+          ? ({
+              ...p,
+              ...formState,
+              hardware: cleanedHardware,
+              software: cleanedSoftware,
+              tags: derivedTags.length > 0 ? derivedTags : p.tags,
+              architecture: formState.architecture || p.architecture || { description: '' }
+            } as Project)
+          : p
+      );
     }
-    setEditingProject(null);
-    setIsCreating(false);
+
+    const ok = await syncProjectsToBackend(
+      nextList,
+      isCreating ? 'Project created and saved.' : 'Project changes saved.'
+    );
+    if (ok) {
+      setEditingProject(null);
+      setIsCreating(false);
+    }
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     const nextList = projectsList.filter((p) => p.id !== id);
-    setProjectsList(nextList);
-    syncProjectsToBackend(nextList);
+    await syncProjectsToBackend(nextList, 'Project deleted and synced.');
   };
 
-  const handleReorder = (idx: number, dir: 'up' | 'down') => {
+  const handleReorder = async (idx: number, dir: 'up' | 'down') => {
     const list = [...projectsList];
     const targetIdx = dir === 'up' ? idx - 1 : idx + 1;
     if (targetIdx < 0 || targetIdx >= list.length) return;
     const temp = list[idx];
     list[idx] = list[targetIdx];
     list[targetIdx] = temp;
-    setProjectsList(list);
-    syncProjectsToBackend(list);
+    await syncProjectsToBackend(list, 'Project order updated.');
   };
 
   return (
@@ -262,6 +306,25 @@ export const ProjectsCMS: React.FC = () => {
             )}
           </motion.div>
 
+          {notification && (
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              className={`p-3 bg-surface border text-xs rounded-[12px] flex items-center gap-2 ${
+                notification.type === 'error'
+                  ? 'border-red-500/40 text-red-400'
+                  : 'border-accent/40 text-primary'
+              }`}
+            >
+              {notification.type === 'error' ? (
+                <AlertCircle size={14} className="text-red-400 shrink-0" />
+              ) : (
+                <CheckCircle2 size={14} className="text-accent shrink-0" />
+              )}
+              <span>{notification.message}</span>
+            </motion.div>
+          )}
+
           <AnimatePresence mode="wait">
             {/* Project List View */}
             {!editingProject && !isCreating ? (
@@ -276,14 +339,14 @@ export const ProjectsCMS: React.FC = () => {
                       <div className="flex flex-col gap-1 text-secondary opacity-40">
                         <button
                           onClick={() => handleReorder(idx, 'up')}
-                          disabled={idx === 0}
+                          disabled={idx === 0 || saving}
                           className="hover:text-accent disabled:opacity-30 disabled:hover:text-secondary focus:outline-none"
                         >
                           <MoveUp size={14} />
                         </button>
                         <button
                           onClick={() => handleReorder(idx, 'down')}
-                          disabled={idx === projectsList.length - 1}
+                          disabled={idx === projectsList.length - 1 || saving}
                           className="hover:text-accent disabled:opacity-30 disabled:hover:text-secondary focus:outline-none"
                         >
                           <MoveDown size={14} />
@@ -301,6 +364,7 @@ export const ProjectsCMS: React.FC = () => {
                     <div className="flex items-center gap-3">
                       <button
                         onClick={() => handleEditClick(project)}
+                        disabled={saving}
                         className="p-2 bg-bg border border-neutral-border text-secondary hover:text-accent hover:border-accent rounded-[12px] transition-colors focus:outline-none"
                         title="Edit Project"
                       >
@@ -308,6 +372,7 @@ export const ProjectsCMS: React.FC = () => {
                       </button>
                       <button
                         onClick={() => handleDelete(project.id)}
+                        disabled={saving}
                         className="p-2 bg-bg border border-neutral-border text-secondary hover:text-red-400 hover:border-red-950 rounded-[12px] transition-colors focus:outline-none"
                         title="Delete Project"
                       >
@@ -316,11 +381,16 @@ export const ProjectsCMS: React.FC = () => {
                     </div>
                   </div>
                 ))}
+                {projectsList.length === 0 && (
+                  <div className="text-center py-12 bg-surface border border-neutral-border rounded-[20px] text-secondary text-xs">
+                    No projects yet. Click "New Case Study" above to add one.
+                  </div>
+                )}
               </motion.div>
             ) : (
               /* Editor View */
               <motion.div
-                key="editor"
+                key={`editor-${editingProject?.id || 'new'}`}
                 variants={fadeUp}
                 className="bg-surface border border-neutral-border p-8 rounded-[20px] shadow-premium"
               >
@@ -351,6 +421,7 @@ export const ProjectsCMS: React.FC = () => {
                     <div className="flex items-center gap-3">
                       <button
                         type="button"
+                        disabled={saving}
                         onClick={() => {
                           setEditingProject(null);
                           setIsCreating(false);
@@ -361,9 +432,10 @@ export const ProjectsCMS: React.FC = () => {
                       </button>
                       <button
                         type="submit"
-                        className="inline-flex items-center gap-1 text-[10px] tracking-wider uppercase font-semibold bg-accent text-bg px-4 py-2 rounded-[20px] border border-accent hover:bg-transparent hover:text-accent transition-all duration-300 focus:outline-none"
+                        disabled={saving}
+                        className="inline-flex items-center gap-1 text-[10px] tracking-wider uppercase font-semibold bg-accent text-bg px-4 py-2 rounded-[20px] border border-accent hover:bg-transparent hover:text-accent transition-all duration-300 focus:outline-none disabled:opacity-50"
                       >
-                        <Save size={12} /> Save Changes
+                        <Save size={12} /> {saving ? 'Saving...' : 'Save Changes'}
                       </button>
                     </div>
                   </div>
@@ -412,6 +484,15 @@ export const ProjectsCMS: React.FC = () => {
                             className="w-full bg-bg border border-neutral-border focus:border-accent text-primary px-4 py-2.5 rounded-[12px] text-xs focus:outline-none transition-colors"
                           />
                         </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] uppercase tracking-wider text-secondary">Image URL</label>
+                          <input
+                            type="text"
+                            value={formState.imageUrl || ''}
+                            onChange={(e) => setFormState({ ...formState, imageUrl: e.target.value })}
+                            className="w-full bg-bg border border-neutral-border focus:border-accent text-primary px-4 py-2.5 rounded-[12px] text-xs focus:outline-none transition-colors"
+                          />
+                        </div>
                       </Stack>
 
                       {/* Right: Spec variables */}
@@ -424,7 +505,7 @@ export const ProjectsCMS: React.FC = () => {
                             onChange={(e) =>
                               setFormState({
                                 ...formState,
-                                hardware: e.target.value.split(',').map((x) => x.trim())
+                                hardware: e.target.value.split(',')
                               })
                             }
                             placeholder="ESP32-S3, Solenoid valves..."
@@ -439,7 +520,7 @@ export const ProjectsCMS: React.FC = () => {
                             onChange={(e) =>
                               setFormState({
                                 ...formState,
-                                software: e.target.value.split(',').map((x) => x.trim())
+                                software: e.target.value.split(',')
                               })
                             }
                             placeholder="FreeRTOS, TensorFlow Lite..."
@@ -447,7 +528,7 @@ export const ProjectsCMS: React.FC = () => {
                           />
                         </div>
                         <div className="space-y-1">
-                          <label className="text-[10px] uppercase tracking-wider text-secondary">System Goals (Comma Separated)</label>
+                          <label className="text-[10px] uppercase tracking-wider text-secondary">System Goals (One per line)</label>
                           <textarea
                             rows={3}
                             value={formState.goals?.join('\n') || ''}
@@ -455,6 +536,21 @@ export const ProjectsCMS: React.FC = () => {
                               setFormState({ ...formState, goals: e.target.value.split('\n').filter(Boolean) })
                             }
                             placeholder="Goal 1&#10;Goal 2"
+                            className="w-full bg-bg border border-neutral-border focus:border-accent text-primary px-4 py-2.5 rounded-[12px] text-xs focus:outline-none transition-colors resize-none"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[10px] uppercase tracking-wider text-secondary">System Architecture Description</label>
+                          <textarea
+                            rows={3}
+                            value={formState.architecture?.description || ''}
+                            onChange={(e) =>
+                              setFormState({
+                                ...formState,
+                                architecture: { ...(formState.architecture || {}), description: e.target.value }
+                              })
+                            }
+                            placeholder="Describe the system block diagram and data flow..."
                             className="w-full bg-bg border border-neutral-border focus:border-accent text-primary px-4 py-2.5 rounded-[12px] text-xs focus:outline-none transition-colors resize-none"
                           />
                         </div>
@@ -466,15 +562,7 @@ export const ProjectsCMS: React.FC = () => {
                   {activeTab === 'narrative' && (
                     <div className="space-y-6">
                       <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <label className="text-[10px] uppercase tracking-wider text-secondary">Project Overview Narrative</label>
-                          <button
-                            type="button"
-                            className="flex items-center gap-1.5 text-[9px] uppercase tracking-widest text-accent font-semibold focus:outline-none"
-                          >
-                            <Sparkles size={10} /> AI Auto-Draft Outline
-                          </button>
-                        </div>
+                        <label className="text-[10px] uppercase tracking-wider text-secondary">Project Overview Narrative</label>
                         <TiptapEditor
                           content={formState.overview || ''}
                           onChange={(html) => setFormState((prev) => ({ ...prev, overview: html }))}

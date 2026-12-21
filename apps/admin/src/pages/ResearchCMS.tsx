@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, X, Save, CheckCircle2 } from 'lucide-react';
+import { Plus, X, Save, CheckCircle2, AlertCircle } from 'lucide-react';
 import { rdProjects as initialRD } from '../../../portfolio/src/data/rd';
 import { RDProject } from '../../../portfolio/src/types/portfolio';
 import { Container, Section } from '../components/layout/LayoutPrimitives';
 import { Button } from '../../../portfolio/src/components/ui/Button';
 import { fadeUp, staggerContainer } from '../constants/animations';
+import { apiFetch } from '../lib/api';
 
 export const ResearchCMS: React.FC = () => {
   const [rdList, setRdList] = useState<RDProject[]>(() => {
@@ -35,38 +36,43 @@ export const ResearchCMS: React.FC = () => {
     tags: ''
   });
 
-  const [notification, setNotification] = useState<string | null>(null);
+  const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
-    fetch('/api/v1/research')
-      .then((res) => res.json())
+    apiFetch<{ success: boolean; data: RDProject[] }>('/api/v1/research')
       .then((res) => {
-        if (res.success && res.data && res.data.length > 0) {
+        if (res.success && Array.isArray(res.data)) {
           setRdList(res.data);
+          localStorage.setItem('adithyan_cms_rd', JSON.stringify(res.data));
         }
       })
-      .catch((err) => console.warn('Could not fetch research from API:', err));
+      .catch((err) => {
+        console.warn('Could not fetch research from API:', err);
+        showNotification(`Could not load research from server: ${err.message}`, 'error');
+      });
   }, []);
 
-  useEffect(() => {
-    localStorage.setItem('adithyan_cms_rd', JSON.stringify(rdList));
-  }, [rdList]);
-
-  const syncResearchToBackend = async (updated: RDProject[]) => {
+  const syncResearchToBackend = async (updated: RDProject[], successMsg: string): Promise<boolean> => {
     try {
-      await fetch('/api/v1/research/sync', {
+      const res = await apiFetch<{ success: boolean; data: RDProject[] }>('/api/v1/research/sync', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updated)
       });
-    } catch (e) {
-      console.error('Failed to sync research to backend:', e);
+      const persisted = Array.isArray(res.data) ? res.data : updated;
+      setRdList(persisted);
+      localStorage.setItem('adithyan_cms_rd', JSON.stringify(persisted));
+      showNotification(successMsg, 'success');
+      return true;
+    } catch (err: any) {
+      console.error('Failed to sync research to backend:', err);
+      showNotification(`Save failed: ${err?.message || 'Unable to reach backend'}`, 'error');
+      return false;
     }
   };
 
-  const showNotification = (msg: string) => {
-    setNotification(msg);
-    setTimeout(() => setNotification(null), 3000);
+  const showNotification = (msg: string, type: 'success' | 'error' = 'success') => {
+    setNotification({ type, message: msg });
+    setTimeout(() => setNotification(null), 4000);
   };
 
   const handleOpenCreate = () => {
@@ -91,14 +97,12 @@ export const ResearchCMS: React.FC = () => {
     setIsModalOpen(true);
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     const nextList = rdList.filter((item) => item.id !== id);
-    setRdList(nextList);
-    syncResearchToBackend(nextList);
-    showNotification('Research entry removed successfully.');
+    await syncResearchToBackend(nextList, 'Research entry removed successfully.');
   };
 
-  const handleToggleStatus = (id: string) => {
+  const handleToggleStatus = async (id: string) => {
     const nextList: RDProject[] = rdList.map((item) => {
       if (item.id === id) {
         const nextStatus: 'active' | 'completed' | 'experimental' = item.status === 'active' ? 'completed' : item.status === 'completed' ? 'experimental' : 'active';
@@ -106,12 +110,10 @@ export const ResearchCMS: React.FC = () => {
       }
       return item;
     });
-    setRdList(nextList);
-    syncResearchToBackend(nextList);
-    showNotification('Status updated.');
+    await syncResearchToBackend(nextList, 'Status updated.');
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formState.title.trim()) return;
 
@@ -121,6 +123,7 @@ export const ResearchCMS: React.FC = () => {
       .filter(Boolean);
 
     let nextList: RDProject[];
+    let msg: string;
     if (editingEntry) {
       nextList = rdList.map((item) =>
         item.id === editingEntry.id
@@ -133,9 +136,7 @@ export const ResearchCMS: React.FC = () => {
             }
           : item
       );
-      setRdList(nextList);
-      syncResearchToBackend(nextList);
-      showNotification('Research entry updated.');
+      msg = 'Research entry updated.';
     } else {
       const newEntry: RDProject = {
         id: `rd-${Date.now()}`,
@@ -145,12 +146,13 @@ export const ResearchCMS: React.FC = () => {
         tags: parsedTags.length > 0 ? parsedTags : ['R&D', 'Experimental']
       };
       nextList = [newEntry, ...rdList];
-      setRdList(nextList);
-      syncResearchToBackend(nextList);
-      showNotification('New research entry added.');
+      msg = 'New research entry added.';
     }
 
-    setIsModalOpen(false);
+    const ok = await syncResearchToBackend(nextList, msg);
+    if (ok) {
+      setIsModalOpen(false);
+    }
   };
 
   const statusColors = {
@@ -190,10 +192,18 @@ export const ResearchCMS: React.FC = () => {
             <motion.div
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
-              className="p-3 bg-surface border border-accent/40 text-primary text-xs rounded-[12px] flex items-center gap-2"
+              className={`p-3 bg-surface border text-xs rounded-[12px] flex items-center gap-2 ${
+                notification.type === 'error'
+                  ? 'border-red-500/40 text-red-400'
+                  : 'border-accent/40 text-primary'
+              }`}
             >
-              <CheckCircle2 size={14} className="text-accent" />
-              <span>{notification}</span>
+              {notification.type === 'error' ? (
+                <AlertCircle size={14} className="text-red-400 shrink-0" />
+              ) : (
+                <CheckCircle2 size={14} className="text-accent shrink-0" />
+              )}
+              <span>{notification.message}</span>
             </motion.div>
           )}
 

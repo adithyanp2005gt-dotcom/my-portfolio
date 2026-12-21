@@ -15,7 +15,7 @@ export const SelectedProjects: React.FC = () => {
     fetch('/api/v1/projects?public=true')
       .then((res) => res.json())
       .then((res) => {
-        if (res.success && res.data && res.data.length > 0) {
+        if (res.success && Array.isArray(res.data)) {
           setProjectsList(res.data);
         }
       })
@@ -79,7 +79,7 @@ export const SelectedProjects: React.FC = () => {
 
                     {/* Tech Chip Tags */}
                     <div className="flex flex-wrap gap-2">
-                      {project.tags.map((tag) => (
+                      {(project.tags || []).map((tag) => (
                         <span
                           key={tag}
                           className="bg-bg text-secondary text-[10px] tracking-wider uppercase px-3.5 py-1.5 rounded-[12px] border border-neutral-border"

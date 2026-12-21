@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ShieldCheck, ArrowRight } from 'lucide-react';
 import { Button } from '../../../portfolio/src/components/ui/Button';
+import { setAuthTokens } from '../lib/api';
 
 export const Login: React.FC = () => {
   const [username, setUsername] = useState('');
@@ -10,23 +11,41 @@ export const Login: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setLoading(true);
 
-    const validUsername = import.meta.env.VITE_ADMIN_USERNAME || 'Adhi@162006';
-    const validPassword = import.meta.env.VITE_ADMIN_PASSWORD || 'Arsha@272005';
+    try {
+      const response = await fetch('/api/v1/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: username.trim(), password })
+      });
 
-    setTimeout(() => {
-      if (username === validUsername && password === validPassword) {
-        localStorage.setItem('adithyan_platform_token', 'mock_jwt_session_token');
-        navigate('/dashboard');
-      } else {
-        setError('Invalid security credentials validation failed.');
+      let payload: any = null;
+      try {
+        payload = await response.json();
+      } catch {
+        payload = null;
       }
+
+      if (!response.ok || !payload?.success || !payload?.data?.access_token) {
+        const msg =
+          payload?.detail ||
+          payload?.error?.message ||
+          payload?.message ||
+          'Invalid security credentials validation failed.';
+        throw new Error(msg);
+      }
+
+      setAuthTokens(payload.data.access_token, payload.data.refresh_token);
+      navigate('/dashboard');
+    } catch (err: any) {
+      setError(err?.message || 'Unable to reach authentication server.');
+    } finally {
       setLoading(false);
-    }, 800);
+    }
   };
 
   return (

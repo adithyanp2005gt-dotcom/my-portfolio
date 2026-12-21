@@ -10,6 +10,36 @@ import { pageTransition, fadeIn, fadeUp, staggerContainer } from '../constants/a
 import { ProjectNotFound } from './ProjectNotFound';
 import { seo } from '../utils/seo';
 
+const sanitizeHtml = (html: string): string => {
+  if (!html || typeof window === 'undefined') return html || '';
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('script, style, iframe, object, embed, link, meta').forEach((el) => el.remove());
+  doc.querySelectorAll('*').forEach((el) => {
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase();
+      const val = attr.value.toLowerCase().trim();
+      if (name.startsWith('on') || val.startsWith('javascript:')) {
+        el.removeAttribute(attr.name);
+      }
+    }
+  });
+  return doc.body.innerHTML;
+};
+
+const RichText: React.FC<{ value?: string; className?: string }> = ({ value, className }) => {
+  if (!value) return null;
+  const hasHtml = /<[a-z][\s\S]*>/i.test(value);
+  if (hasHtml) {
+    return (
+      <div
+        className={className}
+        dangerouslySetInnerHTML={{ __html: sanitizeHtml(value) }}
+      />
+    );
+  }
+  return <p className={className}>{value}</p>;
+};
+
 export const ProjectDetail: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const [project, setProject] = useState<Project | null>(() => {
@@ -104,7 +134,7 @@ export const ProjectDetail: React.FC = () => {
             </Stack>
 
             <div className="text-secondary font-light text-base md:text-lg leading-relaxed pt-2">
-              <p>{project.overview}</p>
+              <RichText value={project.overview} />
             </div>
           </Grid>
 
@@ -127,9 +157,7 @@ export const ProjectDetail: React.FC = () => {
                   <span className="w-1.5 h-1.5 rounded-full bg-accent" /> The Problem
                 </span>
                 <h3 className="text-2xl font-medium tracking-tight text-primary">Challenge Context</h3>
-                <p className="text-secondary font-light leading-relaxed text-sm">
-                  {project.problem}
-                </p>
+                <RichText value={project.problem} className="text-secondary font-light leading-relaxed text-sm" />
               </motion.div>
 
               {/* Goals */}
@@ -139,7 +167,7 @@ export const ProjectDetail: React.FC = () => {
                 </span>
                 <h3 className="text-2xl font-medium tracking-tight text-primary">Objectives</h3>
                 <ul className="space-y-3 pl-4">
-                  {project.goals.map((goal, idx) => (
+                  {(project.goals || []).map((goal, idx) => (
                     <li key={idx} className="text-secondary font-light leading-relaxed text-sm list-disc marker:text-accent">
                       {goal}
                     </li>
@@ -166,7 +194,7 @@ export const ProjectDetail: React.FC = () => {
                 </span>
                 <h3 className="text-xl font-medium tracking-tight text-primary">System Architecture</h3>
                 <p className="text-secondary font-light leading-relaxed text-sm">
-                  {project.architecture.description}
+                  {project.architecture?.description || 'Architecture details pending.'}
                 </p>
               </motion.div>
             </Grid>
@@ -182,7 +210,7 @@ export const ProjectDetail: React.FC = () => {
                   <h4 className="text-lg font-medium text-primary tracking-tight">Hardware Layer</h4>
                 </div>
                 <ul className="space-y-2">
-                  {project.hardware.map((item, idx) => (
+                  {(project.hardware || []).map((item, idx) => (
                     <li key={idx} className="text-secondary font-light text-xs flex items-center gap-2">
                       <span className="w-1 h-1 rounded-full bg-accent opacity-50" /> {item}
                     </li>
@@ -199,7 +227,7 @@ export const ProjectDetail: React.FC = () => {
                   <h4 className="text-lg font-medium text-primary tracking-tight">Software Layer</h4>
                 </div>
                 <ul className="space-y-2">
-                  {project.software.map((item, idx) => (
+                  {(project.software || []).map((item, idx) => (
                     <li key={idx} className="text-secondary font-light text-xs flex items-center gap-2">
                       <span className="w-1 h-1 rounded-full bg-accent opacity-50" /> {item}
                     </li>
@@ -267,7 +295,7 @@ export const ProjectDetail: React.FC = () => {
                     <h4 className="text-lg font-medium text-primary tracking-tight">Key Takeaways</h4>
                   </div>
                   <ul className="space-y-4">
-                    {project.keyTakeaways.map((item, idx) => (
+                    {(project.keyTakeaways || []).map((item, idx) => (
                       <li key={idx} className="text-secondary font-light text-xs leading-relaxed">
                         <span className="text-accent font-semibold block mb-1">0{idx + 1}.</span>
                         {item}
